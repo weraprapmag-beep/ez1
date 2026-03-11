@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="en">
+
+  <head>
+    <meta charset="UTF-8">
+    <title>Untitled</title>
+    
+
+  </head>
+    
+  <body>
+  <!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Flappy Set - Fixed Version</title>
+    <style>
+        :root { --phone-width: 340px; --phone-height: 600px; }
+        body { margin: 0; background-color: #1a1a1a; display: flex; justify-content: center; align-items: center; min-height: 100vh; font-family: 'Tahoma', sans-serif; overflow: hidden; touch-action: none; }
+        #phone-container { width: var(--phone-width); height: var(--phone-height); background: #333; border: 8px solid #444; border-radius: 40px; position: relative; box-shadow: 0 25px 50px rgba(0,0,0,0.8); overflow: hidden; }
+        canvas { display: block; background-color: #70c5ce; }
+        .overlay { position: absolute; top: 0; left: 0; width: 100%; height: 100%; display: flex; flex-direction: column; justify-content: center; align-items: center; z-index: 20; text-align: center; }
+        .hidden { display: none !important; }
+        #start-screen { background: rgba(0,0,0,0.5); color: white; }
+        #math-ui { background: rgba(0,0,0,0.9); color: white; }
+        .math-box { background: #fff; color: #333; width: 85%; padding: 20px; border-radius: 20px; border: 5px solid #f1c40f; box-sizing: border-box; }
+        input { width: 90%; padding: 10px; margin: 15px 0; border: 2px solid #ddd; border-radius: 10px; font-size: 18px; text-align: center; }
+        .hint-text { color: #e67e22; font-size: 14px; margin-bottom: 10px; font-weight: bold; }
+        #hud { position: absolute; top: 20px; width: 100%; display: flex; justify-content: space-around; color: white; font-size: 20px; font-weight: bold; text-shadow: 2px 2px #000; z-index: 10; pointer-events: none; }
+        button { background: #e67e22; color: white; border: none; padding: 12px 30px; font-size: 18px; border-radius: 50px; cursor: pointer; box-shadow: 0 4px #a35d1a; font-weight: bold; }
+        #tap-msg { position: absolute; width: 100%; text-align: center; top: 70%; color: white; font-weight: bold; text-shadow: 2px 2px #000; animation: blink 1s infinite; pointer-events: none; }
+        @keyframes blink { 0% { opacity: 1; } 50% { opacity: 0.3; } 100% { opacity: 1; } }
+    </style>
+</head>
+<body>
+
+<div id="phone-container">
+    <div id="hud" class="hidden">
+        <div>Score: <span id="score-txt">0</span></div>
+        <div>❤️: <span id="hearts-txt">0</span></div>
+    </div>
+
+    <canvas id="gameCanvas"></canvas>
+    <div id="tap-msg" class="hidden">TAP TO FLAP!</div>
+
+    <div id="start-screen" class="overlay">
+        <h1 style="color: #f1c40f; text-shadow: 3px 3px #000; margin-bottom: 0;">FLAPPY SET</h1>
+        <div style="font-size: 60px; margin: 10px 0;">🐥</div>
+        <p style="padding: 0 20px;">ผ่านท่อครบ 5 อันเพื่อตอบโจทย์เซ็ต!<br>ตอบถูก 1 ครั้ง = มีชีวิตสำรอง 1 หัวใจ</p>
+        <button id="btn-start">START GAME</button>
+    </div>
+
+    <div id="math-ui" class="overlay hidden">
+        <div class="math-box">
+            <h2 style="margin: 0; color: #2980b9;">โจทย์เรื่องเซ็ต</h2>
+            <p id="q-text" style="font-weight: bold; margin: 15px 0;"></p>
+            <div id="hint-area" class="hint-text"></div>
+            <input type="text" id="q-input" placeholder="ใส่คำตอบที่นี่">
+            <button id="btn-submit">ส่งคำตอบ</button>
+            <p style="font-size: 14px; margin-top: 10px;">โอกาสตอบ: <span id="q-lives">3</span>/3</p>
+        </div>
+    </div>
+</div>
+
+<script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    canvas.width = 340; canvas.height = 600;
+
+    let state = "START"; 
+    let score = 0, hearts = 0, pipes = [], frame = 0, mathTries = 3;
+
+    const bird = {
+        x: 60, y: 280, w: 34, h: 24,
+        gravity: 0.22, velocity: 0, jump: 4.8,
+        draw() {
+            ctx.save();
+            ctx.translate(this.x + this.w/2, this.y + this.h/2);
+            let rotation = Math.min(Math.PI/4, Math.max(-Math.PI/4, (this.velocity * 0.1)));
+            ctx.rotate(rotation);
+            // ตัวนก
+            ctx.fillStyle = "#f1c40f"; ctx.fillRect(-this.w/2, -this.h/2, this.w, this.h);
+            // ปาก
+            ctx.fillStyle = "#e67e22"; ctx.fillRect(this.w/2 - 6, -2, 12, 8);
+            // ตา
+            ctx.fillStyle = "white"; ctx.fillRect(2, -8, 8, 8);
+            ctx.fillStyle = "black"; ctx.fillRect(6, -6, 3, 3);
+            ctx.restore();
+        },
+        update() {
+            if (state !== "PLAYING") return;
+            this.velocity += this.gravity;
+            this.y += this.velocity;
+            if (this.y + this.h > canvas.height - 70) gameOver();
+            if (this.y < 0) { this.y = 0; this.velocity = 0; }
+        }
+    };
+
+    class Pipe {
+        constructor() {
+            this.x = canvas.width;
+            this.width = 55;
+            // ปรับ Gap ให้กว้างขึ้น (เล่นง่ายขึ้น)
+            this.gap = score >= 10 ? 140 : 160; 
+            let minTop = 60;
+            let maxTop = canvas.height - 70 - this.gap - 60;
+            this.top = Math.random() * (maxTop - minTop) + minTop;
+            this.passed = false;
+        }
+        draw() {
+            ctx.fillStyle = "#2ecc71"; ctx.strokeStyle = "#1b5e20"; ctx.lineWidth = 3;
+            ctx.fillRect(this.x, 0, this.width, this.top); // ท่อบน
+            ctx.strokeRect(this.x, 0, this.width, this.top);
+            ctx.fillRect(this.x, this.top + this.gap, this.width, canvas.height); // ท่อล่าง
+            ctx.strokeRect(this.x, this.top + this.gap, this.width, canvas.height);
+        }
+        update() {
+            if (state !== "PLAYING") return;
+            this.x -= 2.2; // ลดความเร็วลง
+            if (bird.x + bird.w - 4 > this.x && bird.x + 4 < this.x + this.width &&
+                (bird.y + 4 < this.top || bird.y + bird.h - 4 > this.top + this.gap)) {
+                gameOver();
+            }
+            if (!this.passed && bird.x > this.x + this.width) {
+                score++; this.passed = true;
+                document.getElementById('score-txt').innerText = score;
+                if (score > 0 && score % 5 === 0) triggerMath();
+            }
+        }
+    }
+
+    const quizData = [
+        { q: "ถ้า A = {1, 2, 3, 4} มีจำนวนสมาชิกกี่ตัว?", a: "4", hint: "นับจำนวนตัวเลขในเซ็ต" },
+        { q: "เซ็ตของสระในภาษาอังกฤษ {a, e, i, o, u} มีสมาชิกกี่ตัว?", a: "5", hint: "นับตัวอักษรข้างในได้เลย" },
+        { q: "เซ็ตว่าง ∅ มีสมาชิกกี่ตัว?", a: "0", hint: "ชื่อก็บอกว่าว่างเปล่า" },
+        { q: "ถ้า A = {1, 2} สับเซ็ตทั้งหมดของ A คือ Ø, {1}, {2} และอะไร?", a: "{1,2}", hint: "เซ็ตของมันเองก็เป็นสับเซ็ต" },
+        { q: "สัญลักษณ์ ∩ หมายถึงอะไร? (ยูเนียน/อินเตอร์เซกชัน)", a: "อินเตอร์เซกชัน", hint: "คือการเอาเฉพาะตัวที่ซ้ำกัน" }
+    ];
+
+    function handleAction() {
+        if (state === "WAITING") {
+            state = "PLAYING";
+            document.getElementById('tap-msg').classList.add('hidden');
+            bird.velocity = -bird.jump;
+        } else if (state === "PLAYING") {
+            bird.velocity = -bird.jump;
+        }
+    }
+
+    window.addEventListener('mousedown', handleAction);
+    window.addEventListener('touchstart', (e) => { e.preventDefault(); handleAction(); }, {passive: false});
+
+    document.getElementById('btn-start').onclick = (e) => {
+        e.stopPropagation();
+        state = "WAITING"; score = 0; hearts = 0; pipes = []; bird.y = 250; bird.velocity = 0;
+        document.getElementById('start-screen').classList.add('hidden');
+        document.getElementById('hud').classList.remove('hidden');
+        document.getElementById('tap-msg').classList.remove('hidden');
+        document.getElementById('score-txt').innerText = "0";
+        document.getElementById('hearts-txt').innerText = "0";
+    };
+
+    function triggerMath() {
+        state = "MATH_TIME"; mathTries = 3;
+        const qObj = quizData[Math.floor(Math.random() * quizData.length)];
+        document.getElementById('q-text').innerText = qObj.q;
+        document.getElementById('math-ui').classList.remove('hidden');
+        document.getElementById('q-lives').innerText = mathTries;
+        document.getElementById('hint-area').innerText = "";
+        document.getElementById('q-input').value = "";
+        document.getElementById('btn-submit').onclick = () => {
+            if (document.getElementById('q-input').value.trim() === qObj.a) {
+                hearts++; document.getElementById('hearts-txt').innerText = hearts;
+                state = "PLAYING"; document.getElementById('math-ui').classList.add('hidden');
+            } else {
+                mathTries--; document.getElementById('q-lives').innerText = mathTries;
+                document.getElementById('hint-area').innerText = "คำใบ้: " + qObj.hint;
+                if (mathTries <= 0) {
+                    alert("คุณทำได้ดีกว่านี้เอาใหม่! กระโดดให้ครบ 999!");
+                    state = "PLAYING"; document.getElementById('math-ui').classList.add('hidden');
+                }
+            }
+        };
+    }
+
+    function gameOver() {
+        if (hearts > 0) {
+            hearts--; document.getElementById('hearts-txt').innerText = hearts;
+            pipes = []; bird.y = 250; bird.velocity = -2; // กระดอนขึ้นนิดนึงตอนเกิดใหม่
+            return;
+        }
+        alert("Game Over! คะแนนของคุณ: " + score);
+        state = "START";
+        document.getElementById('start-screen').classList.remove('hidden');
+        document.getElementById('hud').classList.add('hidden');
+        document.getElementById('tap-msg').classList.add('hidden');
+    }
+
+    function loop() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        if (state === "PLAYING") {
+            frame++;
+            if (frame % 120 === 0) pipes.push(new Pipe()); // ระยะห่างระหว่างท่อมากขึ้น
+        }
+        pipes.forEach((p, i) => { p.update(); p.draw(); if (p.x < -60) pipes.splice(i, 1); });
+        
+        // พื้นดิน
+        ctx.fillStyle = "#a35d1a"; ctx.fillRect(0, canvas.height - 70, canvas.width, 70);
+        ctx.fillStyle = "#2ecc71"; ctx.fillRect(0, canvas.height - 70, canvas.width, 15);
+        
+        bird.update(); bird.draw();
+        requestAnimationFrame(loop);
+    }
+    loop();
+</script>
+</body>
+</html>
+    
+  </body>
+  
+</html>
